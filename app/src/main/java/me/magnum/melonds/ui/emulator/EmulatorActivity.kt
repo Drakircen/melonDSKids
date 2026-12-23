@@ -218,7 +218,10 @@ class EmulatorActivity : AppCompatActivity() {
             resumeGame()
         }
 
-        override fun exitGame() = viewModel.exitEmulator()
+        override fun exitGame() {
+            activeOverlays.removeActiveOverlay(EmulatorOverlay.KID_PARENT_MENU)
+            viewModel.exitEmulator()
+        }
     }
 
     private var presentation: ExternalPresentation? = null
@@ -260,7 +263,7 @@ class EmulatorActivity : AppCompatActivity() {
 
         override fun onKeyPress(key: Input) {
             // Kids could press these by accident on a controller
-            if (kidControls == null) {
+            if (!isInKidMode()) {
                 super.onKeyPress(key)
             }
         }
@@ -312,15 +315,20 @@ class EmulatorActivity : AppCompatActivity() {
         viewModel.onSettingsChanged()
         setupSustainedPerformanceMode()
         setupFpsCounter()
+        setupMicrophone()
         viewModel.resumeEmulator()
     }
     private val cheatsLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         viewModel.onCheatsChanged()
         viewModel.resumeEmulator()
     }
+    private var requestedPermission: String? = null
     private val permissionRequestLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        // The result is empty if the request was interrupted, but the emulator is still waiting for an answer
+        val permissions = it.keys + listOfNotNull(requestedPermission)
+        requestedPermission = null
         lifecycleScope.launch {
-            it.keys.forEach { permission ->
+            permissions.forEach { permission ->
                 permissionHandler.notifyPermissionStatusUpdated(permission)
             }
         }
@@ -483,6 +491,7 @@ class EmulatorActivity : AppCompatActivity() {
         lifecycleScope.launch {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 permissionHandler.observePermissionRequests().collect {
+                    requestedPermission = it
                     permissionRequestLauncher.launch(arrayOf(it))
                 }
             }
@@ -626,6 +635,9 @@ class EmulatorActivity : AppCompatActivity() {
             lifecycle.repeatOnLifecycle(Lifecycle.State.CREATED) {
                 viewModel.emulatorState.collectLatest {
                     setupKidMode((it as? EmulatorState.RunningRom)?.rom)
+                    if (isInKidMode()) {
+                        backPressedCallback.isEnabled = true
+                    }
                     when (it) {
                         is EmulatorState.Uninitialized -> {
                             binding.viewLayoutControls.isInvisible = true
@@ -783,11 +795,9 @@ class EmulatorActivity : AppCompatActivity() {
         val currentState = viewModel.emulatorState.value
         if (kidSettings.isEnabled) {
             // Kids can't answer questions, and nothing gets lost by switching
-            if (!launchArgs.matchesRunningState(currentState) && !viewModel.isLaunching(launchArgs)) {
-                closeKidErrorDialog()
-                setIntent(intent)
-                viewModel.relaunchWithNewArgs(launchArgs)
-            }
+            closeKidErrorDialog()
+            setIntent(intent)
+            viewModel.switchToGame(launchArgs)
             return
         }
 
@@ -916,10 +926,22 @@ class EmulatorActivity : AppCompatActivity() {
         if (isEnabled) {
             // The game always starts with the DS open
             melonTouchHandler.openLid()
+            // There are no buttons to undo these
+            if (binding.viewLayoutControls.areScreensSwapped()) {
+                swapScreen()
+            }
+            if (frontendInputHandler.fastForwardEnabled) {
+                frontendInputHandler.onFastForwardPressed()
+            }
         }
-        // The game must not hear the fake blowing sound all the time
-        MelonEmulator.setMicrophoneEnabled(if (isEnabled) viewModel.isDeviceMicrophoneUsed(rom) else frontendInputHandler.microphoneEnabled)
+        setupMicrophone()
         setupSoftInput(viewModel.runtimeLayout.value)
+    }
+
+    private fun setupMicrophone() {
+        val kidRom = kidControls?.rom
+        // Kids blow with a button. Otherwise, the game would hear the fake blowing sound all the time
+        MelonEmulator.setMicrophoneEnabled(if (kidRom != null) viewModel.isDeviceMicrophoneUsed(kidRom) else frontendInputHandler.microphoneEnabled)
     }
 
     private fun setupSoftInput(runtimeLayout: RuntimeInputLayoutConfiguration?) {
@@ -1000,8 +1022,18 @@ class EmulatorActivity : AppCompatActivity() {
         nativeInputListener = InputProcessor(controllerConfiguration, melonTouchHandler, frontendInputHandler)
     }
 
+    /** Also while loading, unlike [kidControls]. */
+    private fun isInKidMode(): Boolean {
+        return kidSettings.isEnabled && when (viewModel.emulatorState.value) {
+            is EmulatorState.ValidatingRom,
+            EmulatorState.LoadingRom,
+            is EmulatorState.RunningRom -> true
+            else -> false
+        }
+    }
+
     private fun handleBackPressed() {
-        if (kidControls != null) {
+        if (isInKidMode()) {
             // Only the lock opens a menu
             return
         }

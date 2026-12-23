@@ -6,6 +6,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -121,7 +122,7 @@ class EmulatorViewModel @Inject constructor(
     private val retroAchievementsSubmissionHandler: RetroAchievementsSubmissionHandler,
     private val kidSettings: KidSettings,
     private val kidSnapshots: KidSnapshots,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
     private val sessionCoroutineScope = EmulatorSessionCoroutineScope()
@@ -200,7 +201,10 @@ class EmulatorViewModel @Inject constructor(
         relaunchJob = viewModelScope.launch {
             // The current game could still be loading, or be saving its progress
             launchJob?.join()
-            leaveJob?.join()
+            // The game could be left again while waiting
+            while (leaveJob?.isActive == true) {
+                leaveJob?.join()
+            }
             if (_emulatorState.value.isRunning()) {
                 stopEmulator()
             }
@@ -208,8 +212,17 @@ class EmulatorViewModel @Inject constructor(
         }
     }
 
-    /** Whether the game is about to run. */
-    fun isLaunching(args: LaunchArgs): Boolean {
+    /** Runs the game, unless it's already the current one. */
+    fun switchToGame(args: LaunchArgs) {
+        if (args.matchesRunningState(_emulatorState.value) || isLaunching(args)) {
+            // Another game could still be waiting for its turn
+            relaunchJob?.cancel()
+        } else {
+            relaunchWithNewArgs(args)
+        }
+    }
+
+    private fun isLaunching(args: LaunchArgs): Boolean {
         val isLaunching = when (_emulatorState.value) {
             is EmulatorState.ValidatingRom,
             EmulatorState.LoadingRom,
@@ -264,6 +277,8 @@ class EmulatorViewModel @Inject constructor(
 
     private fun launchEmulator(args: LaunchArgs) {
         currentLaunchArgs = args
+        // Android may close the app and only open it again later
+        args.saveTo(savedStateHandle)
         when (args) {
             is LaunchArgs.RomObject -> loadRom(args.rom)
             is LaunchArgs.RomUri -> loadRom(args.uri)
@@ -430,7 +445,14 @@ class EmulatorViewModel @Inject constructor(
     }
 
     private suspend fun continueWhereLeftOff(rom: Rom) {
-        if (!kidSnapshots.restore(rom)) {
+        val isRestored = try {
+            kidSnapshots.restore(rom)
+        } catch (e: CancellationException) {
+            // Closed while loading, which must not look like a crash the next time
+            kidSnapshots.onRestored(rom)
+            throw e
+        }
+        if (!isRestored) {
             return
         }
 

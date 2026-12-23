@@ -66,12 +66,21 @@ class KidSnapshots @Inject constructor(
 
         val saveHash = getSaveHash(rom) ?: return@access false
         val stateFile = store.startRestoring(gameId(rom), getSetup(rom), saveHash) ?: return@access false
+        if (!waitForGame()) {
+            store.onRestored(gameId(rom))
+            return@access false
+        }
+
         val isRestored = MelonEmulator.loadState(stateFile.absolutePath.toUri())
         if (isRestored) {
             // The DS could have been closed, but the kid can't open it
             MelonEmulator.onInputUp(Input.HINGE)
-        } else {
+        } else if (waitForGame()) {
+            // There is something wrong with the snapshot
             store.delete(gameId(rom))
+        } else {
+            // The game was closed in the meantime, so the snapshot is still good
+            store.onRestored(gameId(rom))
         }
         isRestored
     }
@@ -80,6 +89,17 @@ class KidSnapshots @Inject constructor(
 
     /** Makes the game start from the beginning the next time. */
     suspend fun forget(rom: Rom) = access { store.delete(gameId(rom)) }
+
+    /** Waits for the first frame, which can take long. Returns false if the game is closed. */
+    private suspend fun waitForGame(): Boolean {
+        repeat(5) {
+            // Returns immediately if the game is closed
+            if (emulatorManager.flushSaveFiles()) {
+                return true
+            }
+        }
+        return false
+    }
 
     /** Always runs until the end, even if the screen that asked for it is closed. */
     private suspend fun <T> access(action: suspend () -> T): T = withContext(NonCancellable + Dispatchers.IO) {

@@ -31,6 +31,25 @@ sealed class LaunchArgs {
         return if (uri != null) uri == other?.getRomUri() else this == other
     }
 
+    /** Makes [fromSavedStateHandle] return these arguments. */
+    fun saveTo(savedStateHandle: SavedStateHandle) {
+        val extras = when (this) {
+            is RomObject -> mapOf(EmulatorActivity.KEY_ROM to RomParcelable(rom))
+            is RomUri -> mapOf(EmulatorActivity.KEY_URI to uri.toString())
+            is RomPath -> mapOf(EmulatorActivity.KEY_PATH to path)
+            is Firmware -> mapOf(EmulatorActivity.KEY_BOOT_FIRMWARE_ONLY to true, EmulatorActivity.KEY_BOOT_FIRMWARE_CONSOLE to consoleType.ordinal)
+        }
+        val allKeys = listOf(
+            EmulatorActivity.KEY_ROM,
+            EmulatorActivity.KEY_URI,
+            EmulatorActivity.KEY_PATH,
+            EmulatorActivity.KEY_BOOT_FIRMWARE_ONLY,
+            EmulatorActivity.KEY_BOOT_FIRMWARE_CONSOLE,
+        )
+        allKeys.forEach { savedStateHandle.remove<Any>(it) }
+        extras.forEach { (key, value) -> savedStateHandle[key] = value }
+    }
+
     private fun getRomUri(): Uri? = when (this) {
         is RomObject -> rom.uri
         is RomUri -> uri

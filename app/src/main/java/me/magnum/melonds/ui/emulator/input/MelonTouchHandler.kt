@@ -20,6 +20,10 @@ class MelonTouchHandler : IInputListener {
         if (key != Input.HINGE) {
             MelonEmulator.onInputUp(key)
         }
+        if (key == Input.TOUCHSCREEN) {
+            // The stylus isn't a button for the DS, so it has to be lifted separately
+            MelonEmulator.onScreenRelease()
+        }
     }
 
     override fun onTouch(point: Point) {
