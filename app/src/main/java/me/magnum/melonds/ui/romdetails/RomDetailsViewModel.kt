@@ -1,5 +1,6 @@
 package me.magnum.melonds.ui.romdetails
 
+import android.graphics.Bitmap
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -51,6 +52,8 @@ class RomDetailsViewModel @Inject constructor(
 
         uiStateFlow.asStateFlow()
     }
+
+    suspend fun getRomIcon(): Bitmap? = romIconProvider.getRomIcon(_rom.value)
 
     fun onRomConfigUpdateEvent(event: RomConfigUpdateEvent) {
         val currentRomConfig = _romConfig.value

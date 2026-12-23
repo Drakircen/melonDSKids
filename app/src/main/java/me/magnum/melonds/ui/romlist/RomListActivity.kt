@@ -19,9 +19,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import me.magnum.melonds.R
 import me.magnum.melonds.domain.model.ConsoleType
 import me.magnum.melonds.domain.model.DownloadProgress
@@ -39,6 +43,8 @@ import me.magnum.melonds.ui.romlist.ui.NightlyUpdateDialog
 import me.magnum.melonds.ui.romlist.ui.ProdUpdateAvailableDialog
 import me.magnum.melonds.ui.romlist.ui.RomListScreen
 import me.magnum.melonds.ui.settings.SettingsActivity
+import me.magnum.melonds.ui.shortcuts.HomeScreenOffer
+import me.magnum.melonds.ui.shortcuts.ShortcutPinner
 import me.magnum.melonds.ui.theme.MelonTheme
 
 @AndroidEntryPoint
@@ -46,6 +52,7 @@ class RomListActivity : AppCompatActivity() {
 
     private val viewModel: RomListViewModel by viewModels()
     private val updatesViewModel: UpdatesViewModel by viewModels()
+    private lateinit var homeScreenOffer: HomeScreenOffer
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -67,6 +74,15 @@ class RomListActivity : AppCompatActivity() {
                 // Do nothing
             }
         })
+
+        homeScreenOffer = HomeScreenOffer(this, ShortcutPinner(this)) { viewModel.getRomIcon(it).bitmap }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.launchableRoms.collectLatest {
+                    homeScreenOffer.offer(it)
+                }
+            }
+        }
 
         setContent {
             val roms by viewModel.roms.collectAsStateWithLifecycle()

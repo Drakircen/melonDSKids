@@ -40,6 +40,7 @@ fun RomDetailsScreen(
     retroAchievementsUiState: RomRetroAchievementsUiState,
     onNavigateBack: () -> Unit,
     onLaunchRom: (Rom) -> Unit,
+    onAddToHomeScreen: () -> Unit,
     onRomConfigUpdate: (RomConfigUpdateEvent) -> Unit,
     onRetroAchievementsLogin: (username: String, password: String) -> Unit,
     onRetroAchievementsRetryLoad: () -> Unit,
@@ -90,6 +91,7 @@ fun RomDetailsScreen(
                 pagerState = pagerState,
                 initialFocusRequester = focusRequester,
                 onLaunchRom = { onLaunchRom(rom) },
+                onAddToHomeScreen = onAddToHomeScreen,
                 onNavigateBack = onNavigateBack,
                 onTabClicked = navigateToTab,
             )
@@ -155,6 +157,7 @@ private fun PreviewRomScreen() {
             retroAchievementsUiState = RomRetroAchievementsUiState.LoggedOut(null),
             onNavigateBack = { },
             onLaunchRom = { },
+            onAddToHomeScreen = { },
             onRomConfigUpdate = { },
             onRetroAchievementsLogin = { _, _ -> },
             onRetroAchievementsRetryLoad = { },

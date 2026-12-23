@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import me.magnum.melonds.common.romprocessors.RomFileProcessorFactory
 import me.magnum.melonds.domain.model.RomScanningStatus
 import me.magnum.melonds.domain.model.rom.Rom
@@ -245,6 +246,8 @@ class FileSystemRomsRepository(
 
         roms.addAll(cachedRoms)
         onRomsChanged()
+        // Let a game that is being launched from the home screen find its ROM before looking for new ones, which can take a while
+        yield()
         scanForNewRoms().collect {
             addRom(it)
         }

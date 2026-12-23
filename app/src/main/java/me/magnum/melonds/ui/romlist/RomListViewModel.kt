@@ -5,11 +5,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -17,6 +20,7 @@ import kotlinx.coroutines.withContext
 import me.magnum.melonds.common.DirectoryAccessValidator
 import me.magnum.melonds.common.Permission
 import me.magnum.melonds.common.UriPermissionManager
+import me.magnum.melonds.domain.model.RomScanningStatus
 import me.magnum.melonds.domain.model.SortingMode
 import me.magnum.melonds.domain.model.SortingOrder
 import me.magnum.melonds.domain.model.rom.Rom
@@ -54,6 +58,19 @@ class RomListViewModel @Inject constructor(
     val onRomIconFilteringChanged = settingsRepository.observeRomIconFiltering()
 
     val romScanningStatus = romsRepository.getRomScanningStatus()
+
+    /**
+     * The games that can be added to the home screen. Only emits once the ROMs have been scanned.
+     */
+    @OptIn(FlowPreview::class)
+    val launchableRoms: Flow<List<Rom>> = combine(romsRepository.getRoms(), romScanningStatus) { roms, status ->
+        if (status == RomScanningStatus.NOT_SCANNING) {
+            // DSiWare titles need to be installed before they can be launched
+            roms.filterNot { it.isDsiWareTitle }
+        } else {
+            null
+        }
+    }.debounce(500).filterNotNull()
 
     init {
         viewModelScope.launch {
