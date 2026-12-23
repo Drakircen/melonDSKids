@@ -22,6 +22,8 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.content.ContextCompat
@@ -56,6 +58,7 @@ import me.magnum.melonds.databinding.ActivityEmulatorBinding
 import me.magnum.melonds.domain.model.ConsoleType
 import me.magnum.melonds.domain.model.ControllerConfiguration
 import me.magnum.melonds.domain.model.FpsCounterPosition
+import me.magnum.melonds.domain.model.Input
 import me.magnum.melonds.domain.model.Rect
 import me.magnum.melonds.domain.model.SaveStateSlot
 import me.magnum.melonds.domain.model.layout.Insets
@@ -74,6 +77,7 @@ import me.magnum.melonds.impl.layout.DeviceLayoutDisplayMapper
 import me.magnum.melonds.impl.layout.SecondaryDisplaySelector
 import me.magnum.melonds.impl.system.AppForegroundStateObserver
 import me.magnum.melonds.kids.KidControls
+import me.magnum.melonds.kids.KidParentMenu
 import me.magnum.melonds.kids.KidSettings
 import me.magnum.melonds.parcelables.RomInfoParcelable
 import me.magnum.melonds.parcelables.RomParcelable
@@ -173,6 +177,48 @@ class EmulatorActivity : AppCompatActivity() {
 
     // Only available while a game is running in kid mode
     private var kidControls: KidControls? = null
+    private var kidParentMenu: KidParentMenu? = null
+    private val kidMenuHost = object : KidParentMenu.Host {
+        override val isSpeedShown get() = viewModel.getFpsCounterPosition() != FpsCounterPosition.HIDDEN
+        override val isLidClosed get() = melonTouchHandler.isLidClosed
+
+        override fun pauseGame() {
+            activeOverlays.addActiveOverlay(EmulatorOverlay.KID_PARENT_MENU)
+            viewModel.pauseEmulator(false)
+        }
+
+        override fun resumeGame() {
+            activeOverlays.removeActiveOverlay(EmulatorOverlay.KID_PARENT_MENU)
+            viewModel.resumeEmulator()
+        }
+
+        override fun toggleSpeed() {
+            viewModel.setFpsCounterPosition(if (isSpeedShown) FpsCounterPosition.HIDDEN else FpsCounterPosition.TOP_LEFT)
+            setupFpsCounter()
+        }
+
+        override fun toggleLid() = melonTouchHandler.onKeyPress(Input.HINGE)
+
+        override fun onPictureChanged() = viewModel.onSettingsChanged()
+
+        override fun startGameOver() {
+            viewModel.resetEmulator()
+            resumeGame()
+        }
+
+        override fun openFullMenu() {
+            activeOverlays.removeActiveOverlay(EmulatorOverlay.KID_PARENT_MENU)
+            viewModel.pauseEmulator(true)
+        }
+
+        override fun turnOffKidMode() {
+            kidSettings.isEnabled = false
+            viewModel.onSettingsChanged()
+            resumeGame()
+        }
+
+        override fun exitGame() = viewModel.exitEmulator()
+    }
 
     private var presentation: ExternalPresentation? = null
 
@@ -210,6 +256,13 @@ class EmulatorActivity : AppCompatActivity() {
             private set
         var microphoneEnabled = true
             private set
+
+        override fun onKeyPress(key: Input) {
+            // Kids could press these by accident on a controller
+            if (kidControls == null) {
+                super.onKeyPress(key)
+            }
+        }
 
         override fun onSoftInputTogglePressed() {
             binding.viewLayoutControls.toggleSoftInputVisibility()
@@ -301,6 +354,10 @@ class EmulatorActivity : AppCompatActivity() {
         setContentView(binding.root)
         setupFullscreen()
         requestEmulatorRefreshRate()
+        if (kidSettings.isEnabled) {
+            // Avoids turning the screen once the game has loaded
+            setLayoutOrientation(LayoutConfiguration.LayoutOrientation.LANDSCAPE)
+        }
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, windowInsets ->
             val insets = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
             binding.textFps.updateLayoutParams<ConstraintLayout.LayoutParams> {
@@ -363,7 +420,12 @@ class EmulatorActivity : AppCompatActivity() {
         }
         binding.viewLayoutControls.addOnLayoutChangeListener(layoutChangeListener)
         binding.kidOverlay.inputListener = melonTouchHandler
-        binding.kidOverlay.onBlow = { MelonEmulator.setMicrophoneEnabled(it) }
+        binding.kidOverlay.onUnlock = { kidParentMenu?.open() }
+        binding.kidOverlay.onBlow = { isBlowing ->
+            if (kidControls?.let { viewModel.isDeviceMicrophoneUsed(it.rom) } == false) {
+                MelonEmulator.setMicrophoneEnabled(isBlowing)
+            }
+        }
 
         updateOrientation(resources.configuration)
         disableScreenTimeOut()
@@ -378,7 +440,10 @@ class EmulatorActivity : AppCompatActivity() {
                     }
                 }
 
-                AchievementUpdatesUi(viewModel)
+                val isKidModeEnabled by kidSettings.isEnabledFlow.collectAsState()
+                if (!isKidModeEnabled) {
+                    AchievementUpdatesUi(viewModel)
+                }
 
                 RewindWindowUi(
                     state = rewindWindowState.value,
@@ -612,6 +677,13 @@ class EmulatorActivity : AppCompatActivity() {
             }
         }
         lifecycleScope.launch {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.CREATED) {
+                kidSettings.isEnabledFlow.collect {
+                    setupKidMode((viewModel.emulatorState.value as? EmulatorState.RunningRom)?.rom)
+                }
+            }
+        }
+        lifecycleScope.launch {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 WindowInfoTracker.getOrCreate(this@EmulatorActivity).windowLayoutInfo(this@EmulatorActivity).collect {
                     val folds = it.displayFeatures.mapNotNull {
@@ -711,6 +783,13 @@ class EmulatorActivity : AppCompatActivity() {
         if (currentState.isRunning()) {
             // If the same ROM/firmware is already running, ignore the intent
             if (launchArgs.matchesRunningState(currentState)) {
+                return
+            }
+
+            if (kidControls != null) {
+                // Kids can't answer questions, and nothing gets lost by switching
+                setIntent(intent)
+                viewModel.relaunchWithNewArgs(launchArgs)
                 return
             }
 
@@ -819,15 +898,18 @@ class EmulatorActivity : AppCompatActivity() {
             return
         }
 
+        kidParentMenu?.dismiss()
+        activeOverlays.removeActiveOverlay(EmulatorOverlay.KID_PARENT_MENU)
         kidControls?.release()
         kidControls = if (isEnabled) {
             KidControls(rom, kidSettings, binding.kidOverlay) { setupSoftInput(viewModel.runtimeLayout.value) }
         } else {
             null
         }
+        kidParentMenu = kidControls?.let { KidParentMenu(this, it, kidSettings, kidMenuHost) }
         binding.kidOverlay.isVisible = isEnabled
-        // The fake blowing sound must not be heard by the game all the time
-        MelonEmulator.setMicrophoneEnabled(if (isEnabled) false else frontendInputHandler.microphoneEnabled)
+        // The game must not hear the fake blowing sound all the time
+        MelonEmulator.setMicrophoneEnabled(if (isEnabled) viewModel.isDeviceMicrophoneUsed(rom) else frontendInputHandler.microphoneEnabled)
         setupSoftInput(viewModel.runtimeLayout.value)
     }
 
@@ -895,11 +977,13 @@ class EmulatorActivity : AppCompatActivity() {
         )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val touchScreenArea = bottomView?.getRect()?.let {
+            // In kid mode everything can be touched, and swiping back does nothing
+            val touchArea = if (kidControls != null) Rect(0, 0, binding.kidOverlay.width, binding.kidOverlay.height) else bottomView?.getRect()
+            val exclusionAreas = touchArea?.let {
                 val rect = android.graphics.Rect(it.x, it.y, it.right, it.bottom)
                 listOf(rect)
             }
-            window?.systemGestureExclusionRects = touchScreenArea.orEmpty()
+            window?.systemGestureExclusionRects = exclusionAreas.orEmpty()
         }
     }
 
@@ -908,6 +992,10 @@ class EmulatorActivity : AppCompatActivity() {
     }
 
     private fun handleBackPressed() {
+        if (kidControls != null) {
+            // Only the lock opens a menu
+            return
+        }
         viewModel.pauseEmulator(true)
     }
 
@@ -1003,6 +1091,11 @@ class EmulatorActivity : AppCompatActivity() {
 
     private fun showRomLoadErrorDialog() {
         activeOverlays.addActiveOverlay(EmulatorOverlay.ROM_LOAD_ERROR_DIALOG)
+        if (kidSettings.isEnabled) {
+            showKidErrorDialog(getString(R.string.error_load_rom_message))
+            return
+        }
+
         AlertDialog.Builder(this)
             .setCancelable(false)
             .setTitle(R.string.error_load_rom)
@@ -1016,12 +1109,29 @@ class EmulatorActivity : AppCompatActivity() {
 
     private fun showRomNotFoundDialog(romPath: String) {
         activeOverlays.addActiveOverlay(EmulatorOverlay.ROM_NOT_FOUND_DIALOG)
+        if (kidSettings.isEnabled) {
+            showKidErrorDialog(getString(R.string.error_rom_not_found_info, romPath))
+            return
+        }
+
         AlertDialog.Builder(this)
             .setTitle(R.string.error_rom_not_found)
             .setMessage(getString(R.string.error_rom_not_found_info, romPath))
             .setPositiveButton(R.string.ok) { _, _ ->
                 finish()
             }
+            .setOnDismissListener {
+                finish()
+            }
+            .show()
+    }
+
+    /** The [details] are for the grown-up that gets called. */
+    private fun showKidErrorDialog(details: String) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.kid_error)
+            .setMessage(getString(R.string.kid_error_message, details))
+            .setPositiveButton(R.string.ok, null)
             .setOnDismissListener {
                 finish()
             }
@@ -1072,6 +1182,7 @@ class EmulatorActivity : AppCompatActivity() {
         enableScreenTimeOut()
         choreographerFrameRenderer.stopRendering()
         emulatorMotionManager.pause()
+        binding.kidOverlay.releaseAll()
         viewModel.pauseEmulator(false)
     }
 
@@ -1095,6 +1206,7 @@ class EmulatorActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        kidParentMenu?.dismiss()
         emulatorMotionManager.stop()
         frameRenderCoordinator.stop()
         presentation?.dismiss()

@@ -3,6 +3,13 @@
         xmlns:android="http://schemas.android.com/apk/res/android"
         xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <SwitchPreference
+            android:key="kid_mode"
+            android:title="@string/kid_mode"
+            android:summary="@string/kid_mode_description"
+            app:iconSpaceReserved="false"
+            android:defaultValue="true" />
+
     <ListPreference
             android:key="theme"
             android:title="@string/theme"

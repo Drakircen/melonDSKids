@@ -29,6 +29,7 @@ import me.magnum.melonds.domain.model.rom.config.RuntimeEnum
 import me.magnum.melonds.domain.repositories.SettingsRepository
 import me.magnum.melonds.domain.services.EmulatorManager
 import me.magnum.melonds.impl.camera.DSiCameraSourceMultiplexer
+import me.magnum.melonds.kids.KidSettings
 import me.magnum.melonds.ui.emulator.rewind.model.RewindSaveState
 import me.magnum.melonds.ui.emulator.rewind.model.RewindWindow
 
@@ -40,6 +41,7 @@ class AndroidEmulatorManager(
     private val romFileProcessorFactory: RomFileProcessorFactory,
     private val permissionHandler: PermissionHandler,
     private val cameraManager: DSiCameraSourceMultiplexer,
+    private val kidSettings: KidSettings,
 ) : EmulatorManager {
 
     private val _emulatorEvents = MutableSharedFlow<EmulatorEvent>(extraBufferCapacity = Int.MAX_VALUE)
@@ -243,7 +245,8 @@ class AndroidEmulatorManager(
             useCustomBios = mustUseCustomBios,
             showBootScreen = baseConfiguration.showBootScreen && mustUseCustomBios,
             consoleType = getRomOptionOrDefault(rom.config.runtimeConsoleType, baseConfiguration.consoleType),
-            micSource = getRomOptionOrDefault(rom.config.runtimeMicSource, baseConfiguration.micSource)
+            micSource = getRomOptionOrDefault(rom.config.runtimeMicSource, baseConfiguration.micSource),
+            rendererConfiguration = kidSettings.adjustRendererConfiguration(rom, baseConfiguration.rendererConfiguration),
         ).run { getPermissionAdjustedConfiguration(this) }
     }
 

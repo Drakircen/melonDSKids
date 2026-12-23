@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.SystemClock
 import android.util.AttributeSet
@@ -30,6 +31,9 @@ class KidOverlay(context: Context, attrs: AttributeSet? = null) : View(context, 
     /** Called when the button that switches between the screens is pressed. */
     var onFlipScreens: (() -> Unit)? = null
 
+    /** Called once the lock in the corner has been held for long enough. */
+    var onUnlock: (() -> Unit)? = null
+
     var isHapticFeedbackOn = true
 
     private val controller = KidTouchController(this)
@@ -39,6 +43,11 @@ class KidOverlay(context: Context, attrs: AttributeSet? = null) : View(context, 
 
     private var flipSpot: KidSpot? = null
     private var flipPointer = NO_POINTER
+
+    private var lockSpot: KidSpot? = null
+    private var lockPointer = NO_POINTER
+    private var lockTime = 0L
+    private val lockArea = RectF()
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -52,6 +61,11 @@ class KidOverlay(context: Context, attrs: AttributeSet? = null) : View(context, 
         controller.tick(SystemClock.uptimeMillis())
         scheduleTick()
         invalidate()
+    }
+
+    private val unlock = Runnable {
+        releaseAll()
+        onUnlock?.invoke()
     }
 
     fun setProfile(newProfile: KidProfile) {
@@ -74,7 +88,9 @@ class KidOverlay(context: Context, attrs: AttributeSet? = null) : View(context, 
     /** Lets go of all buttons, so that nothing stays pressed while the game can't be touched. */
     fun releaseAll() {
         removeCallbacks(ticker)
+        removeCallbacks(unlock)
         flipPointer = NO_POINTER
+        lockPointer = NO_POINTER
         controller.cancel()
         invalidate()
     }
@@ -91,6 +107,7 @@ class KidOverlay(context: Context, attrs: AttributeSet? = null) : View(context, 
                 add(KidTouchController.Button(KidButton.START, placement.smallSpots[1]))
             }
         }
+        lockSpot = placement.smallSpots[0]
         flipSpot = placement.smallSpots[2].takeIf { profile.layout != KidLayout.SIDE_BY_SIDE }
         invalidate()
     }
@@ -132,7 +149,13 @@ class KidOverlay(context: Context, attrs: AttributeSet? = null) : View(context, 
     }
 
     private fun onPointerDown(id: Int, x: Float, y: Float, time: Long) {
-        if (flipSpot?.contains(x, y) == true) {
+        if (lockSpot?.contains(x, y) == true) {
+            if (lockPointer == NO_POINTER) {
+                lockPointer = id
+                lockTime = SystemClock.uptimeMillis()
+                postDelayed(unlock, UNLOCK_TIME)
+            }
+        } else if (flipSpot?.contains(x, y) == true) {
             flipPointer = id
         } else {
             controller.down(id, x, y, time)
@@ -141,6 +164,12 @@ class KidOverlay(context: Context, attrs: AttributeSet? = null) : View(context, 
     }
 
     private fun onPointerMove(id: Int, x: Float, y: Float, time: Long) {
+        if (id == lockPointer) {
+            if (lockSpot?.contains(x, y) != true) {
+                stopUnlocking()
+            }
+            return
+        }
         if (id == flipPointer) {
             return
         }
@@ -155,7 +184,9 @@ class KidOverlay(context: Context, attrs: AttributeSet? = null) : View(context, 
     }
 
     private fun onPointerUp(id: Int, x: Float, y: Float, time: Long) {
-        if (id == flipPointer) {
+        if (id == lockPointer) {
+            stopUnlocking()
+        } else if (id == flipPointer) {
             flipPointer = NO_POINTER
             if (flipSpot?.contains(x, y) == true) {
                 onFlipScreens?.invoke()
@@ -163,6 +194,12 @@ class KidOverlay(context: Context, attrs: AttributeSet? = null) : View(context, 
         } else {
             controller.up(id, time)
         }
+        invalidate()
+    }
+
+    private fun stopUnlocking() {
+        lockPointer = NO_POINTER
+        removeCallbacks(unlock)
         invalidate()
     }
 
@@ -222,6 +259,7 @@ class KidOverlay(context: Context, attrs: AttributeSet? = null) : View(context, 
         stroke.strokeWidth = height * 0.006f
         controller.buttons.forEach { drawButton(canvas, it) }
         flipSpot?.let { drawFlipButton(canvas, it) }
+        lockSpot?.let { drawLock(canvas, it) }
         drawStick(canvas)
     }
 
@@ -276,6 +314,26 @@ class KidOverlay(context: Context, attrs: AttributeSet? = null) : View(context, 
         canvas.drawRect(spot.x + r * 0.1f, spot.y, spot.x + r * 0.6f, spot.y + r * 0.4f, fill)
     }
 
+    /** Hard to see, as it is not for the kid. */
+    private fun drawLock(canvas: Canvas, spot: KidSpot) {
+        val isHeld = lockPointer != NO_POINTER
+        val r = spot.radius
+        fill.color = Color.WHITE
+        fill.alpha = if (isHeld) 220 else 70
+        stroke.color = Color.WHITE
+        stroke.alpha = fill.alpha
+        canvas.drawRect(spot.x - r * 0.4f, spot.y - r * 0.05f, spot.x + r * 0.4f, spot.y + r * 0.5f, fill)
+        lockArea.set(spot.x - r * 0.26f, spot.y - r * 0.5f, spot.x + r * 0.26f, spot.y + r * 0.2f)
+        canvas.drawArc(lockArea, 180f, 180f, false, stroke)
+
+        if (isHeld) {
+            val progress = (SystemClock.uptimeMillis() - lockTime).toFloat() / UNLOCK_TIME
+            lockArea.set(spot.x - r, spot.y - r, spot.x + r, spot.y + r)
+            canvas.drawArc(lockArea, -90f, 360f * progress.coerceIn(0f, 1f), false, stroke)
+            postInvalidateOnAnimation()
+        }
+    }
+
     private fun drawStick(canvas: Canvas) {
         val (x, y) = controller.stickCenter ?: return
         val radius = controller.stickRadius
@@ -291,6 +349,7 @@ class KidOverlay(context: Context, attrs: AttributeSet? = null) : View(context, 
 
     private companion object {
         const val NO_POINTER = -1
+        const val UNLOCK_TIME = 3000L
         const val DS_SCREEN_WIDTH = 256
         const val DS_SCREEN_HEIGHT = 192
     }

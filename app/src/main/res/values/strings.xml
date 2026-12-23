@@ -668,4 +668,46 @@
     <string name="multiplayer_error_discovery_failed">Discovery failed</string>
     <string name="multiplayer_error_lan_init_failed">Failed to initialize LAN session</string>
     <string name="multiplayer_error_permission_denied">Required permissions not granted</string>
+
+    <string name="kid_mode">Kid mode</string>
+    <string name="kid_mode_description">Big touch controls, with the menu locked for kids</string>
+    <string name="kid_turn_on">Turn on kid mode</string>
+    <string name="kid_turn_off">Turn off kid mode</string>
+    <string name="kid_error">Oops! This game doesn\'t start</string>
+    <string name="kid_error_message">Please ask a grown-up for help.\n\nFor grown-ups: %1$s</string>
+    <string name="kid_parents_only">For grown-ups</string>
+    <string name="kid_question">What is %1$d × %2$d?</string>
+    <string name="kid_menu">Grown-up menu</string>
+    <string name="kid_back_to_game">Back to the game</string>
+    <string name="kid_exit">Exit the game</string>
+    <string name="kid_option" translatable="false">%1$s: %2$s</string>
+    <string name="kid_movement">Moving</string>
+    <string name="kid_movement_drag">Drag anywhere, like a joystick</string>
+    <string name="kid_movement_walk">Walk to the finger</string>
+    <string name="kid_movement_none">Only the touch screen</string>
+    <string name="kid_directions">Directions</string>
+    <string name="kid_directions_eight">All, with diagonals</string>
+    <string name="kid_directions_four">Four, no diagonals</string>
+    <string name="kid_directions_platformer">Mostly left and right</string>
+    <string name="kid_directions_sideways">Only left and right</string>
+    <string name="kid_main_button">Main button, also a tap</string>
+    <string name="kid_other_buttons">Other buttons</string>
+    <string name="kid_other_buttons_title">Other buttons (up to %1$d)</string>
+    <string name="kid_button_blow">Blow</string>
+    <string name="kid_auto_hold">Hold a button automatically</string>
+    <string name="kid_auto_hold_moving">%1$s while moving</string>
+    <string name="kid_auto_hold_touching">%1$s while touching the picture</string>
+    <string name="kid_layout">Screens</string>
+    <string name="kid_layout_big_top">Big top screen</string>
+    <string name="kid_layout_big_touch">Big touch screen</string>
+    <string name="kid_layout_side_by_side">Side by side</string>
+    <string name="kid_show_start">START button</string>
+    <string name="kid_reset_controls">Reset controls for this game</string>
+    <string name="kid_sharper_picture">Sharper picture (slower)</string>
+    <string name="kid_show_speed">Show game speed</string>
+    <string name="kid_close_lid">Close the DS</string>
+    <string name="kid_open_lid">Open the DS</string>
+    <string name="kid_start_over">Start the game over</string>
+    <string name="kid_start_over_message">The game restarts from its title screen. Anything not saved inside the game is lost.</string>
+    <string name="kid_full_menu">All melonDS options</string>
 </resources>

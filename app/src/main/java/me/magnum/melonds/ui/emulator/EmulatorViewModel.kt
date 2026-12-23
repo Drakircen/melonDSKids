@@ -43,6 +43,7 @@ import me.magnum.melonds.common.runtime.ScreenshotFrameBufferProvider
 import me.magnum.melonds.domain.model.Cheat
 import me.magnum.melonds.domain.model.ConsoleType
 import me.magnum.melonds.domain.model.FpsCounterPosition
+import me.magnum.melonds.domain.model.MicSource
 import me.magnum.melonds.domain.model.RomInfo
 import me.magnum.melonds.domain.model.RuntimeBackground
 import me.magnum.melonds.domain.model.SaveStateSlot
@@ -60,6 +61,7 @@ import me.magnum.melonds.domain.model.retroachievements.RAEvent
 import me.magnum.melonds.domain.model.retroachievements.RASimpleAchievement
 import me.magnum.melonds.domain.model.retroachievements.RASimpleLeaderboard
 import me.magnum.melonds.domain.model.rom.Rom
+import me.magnum.melonds.domain.model.rom.config.RuntimeMicSource
 import me.magnum.melonds.domain.model.ui.Orientation
 import me.magnum.melonds.domain.repositories.BackgroundRepository
 import me.magnum.melonds.domain.repositories.CheatsRepository
@@ -71,6 +73,7 @@ import me.magnum.melonds.domain.repositories.SettingsRepository
 import me.magnum.melonds.domain.services.EmulatorManager
 import me.magnum.melonds.impl.emulator.EmulatorSession
 import me.magnum.melonds.impl.layout.UILayoutProvider
+import me.magnum.melonds.kids.KidSettings
 import me.magnum.melonds.ui.emulator.component.RetroAchievementsSubmissionHandler
 import me.magnum.melonds.ui.emulator.firmware.FirmwarePauseMenuOption
 import me.magnum.melonds.ui.emulator.model.EmulatorState
@@ -113,6 +116,7 @@ class EmulatorViewModel @Inject constructor(
     private val emulatorManager: EmulatorManager,
     private val emulatorSession: EmulatorSession,
     private val retroAchievementsSubmissionHandler: RetroAchievementsSubmissionHandler,
+    private val kidSettings: KidSettings,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -245,11 +249,14 @@ class EmulatorViewModel @Inject constructor(
         startObservingMainScreenBackground()
         startObservingSecondaryScreenBackground()
         startObservingRuntimeInputLayoutConfiguration()
-        startObservingRendererConfiguration()
+        startObservingRendererConfiguration(rom)
         startObservingEmulatorEvents()
         startObservingAchievementEvents()
         startObservingLayoutForRom(rom)
-        startRetroAchievementsSession(rom)
+        if (!kidSettings.isEnabled) {
+            // Achievements come with pop-ups to read, and with dialogs when leaving the game
+            startRetroAchievementsSession(rom)
+        }
 
         val cheats = getRomInfo(rom)?.let { getRomEnabledCheats(it) } ?: emptyList()
         val result = emulatorManager.loadRom(rom, cheats)
@@ -453,6 +460,11 @@ class EmulatorViewModel @Inject constructor(
                         }
                     }
                     RomPauseMenuOption.VIEW_ACHIEVEMENTS -> _uiEvent.tryEmit(EmulatorUiEvent.ShowAchievementList)
+                    RomPauseMenuOption.KID_MODE -> {
+                        kidSettings.isEnabled = true
+                        onSettingsChanged()
+                        resumeEmulator()
+                    }
                     RomPauseMenuOption.RESET -> resetEmulator()
                     RomPauseMenuOption.EXIT -> exitEmulator(force = false)
                 }
@@ -733,9 +745,15 @@ class EmulatorViewModel @Inject constructor(
         }
     }
 
-    private fun startObservingRendererConfiguration() {
+    private fun startObservingRendererConfiguration(rom: Rom? = null) {
         sessionCoroutineScope.launch {
-            settingsRepository.observeRenderConfiguration().collectLatest {
+            combine(
+                settingsRepository.observeRenderConfiguration(),
+                kidSettings.isEnabledFlow,
+                kidSettings.sharperGames,
+            ) { configuration, _, _ ->
+                if (rom == null) configuration else kidSettings.adjustRendererConfiguration(rom, configuration)
+            }.collectLatest {
                 _runtimeRendererConfiguration.value = RuntimeRendererConfiguration(it.videoFiltering, it.resolutionScaling, it.renderStrategy)
             }
         }
@@ -785,6 +803,17 @@ class EmulatorViewModel @Inject constructor(
 
     fun getFpsCounterPosition(): FpsCounterPosition {
         return settingsRepository.getFpsCounterPosition()
+    }
+
+    /** Whether the game hears the microphone of the device instead of a fake blowing sound. */
+    fun isDeviceMicrophoneUsed(rom: Rom): Boolean {
+        val romMicSource = rom.config.runtimeMicSource
+        val micSource = if (romMicSource == RuntimeMicSource.DEFAULT) settingsRepository.getMicSource() else romMicSource.getValue()
+        return micSource == MicSource.DEVICE
+    }
+
+    fun setFpsCounterPosition(position: FpsCounterPosition) {
+        settingsRepository.setFpsCounterPosition(position)
     }
 
     private suspend fun getRomEnabledCheats(romInfo: RomInfo): List<Cheat> {
@@ -998,6 +1027,7 @@ class EmulatorViewModel @Inject constructor(
         return when (option) {
             RomPauseMenuOption.REWIND -> settingsRepository.isRewindEnabled() && emulatorSession.areSaveStateLoadsAllowed()
             RomPauseMenuOption.LOAD_STATE -> emulatorSession.areSaveStateLoadsAllowed()
+            RomPauseMenuOption.KID_MODE -> !kidSettings.isEnabled
             RomPauseMenuOption.CHEATS -> emulatorSession.areCheatsEnabled()
             RomPauseMenuOption.VIEW_ACHIEVEMENTS -> emulatorSession.areRetroAchievementsEnabled()
             else -> true
