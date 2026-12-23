@@ -236,6 +236,11 @@ namespace MelonDSAndroid
         instance->reset();
     }
 
+    void flushSaveFiles()
+    {
+        instance->flushSaveFiles();
+    }
+
     bool saveState(const char* path)
     {
         Platform::FileHandle* saveStateFile = Platform::OpenFile(path, Platform::FileMode::Write);
@@ -250,9 +255,7 @@ namespace MelonDSAndroid
             return false;
         }
 
-        instance->saveState(&state);
-
-        if (state.Error)
+        if (!instance->saveState(&state) || state.Error)
         {
             Platform::CloseFile(saveStateFile);
             return false;

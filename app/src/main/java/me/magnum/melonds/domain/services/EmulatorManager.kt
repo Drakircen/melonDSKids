@@ -41,6 +41,8 @@ interface EmulatorManager {
 
     suspend fun loadRewindState(rewindSaveState: RewindSaveState): Boolean
 
+    suspend fun flushSaveFiles(): Boolean
+
     suspend fun saveState(saveStateFileUri: Uri): Boolean
 
     suspend fun loadState(saveStateFileUri: Uri): Boolean

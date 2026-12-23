@@ -65,6 +65,7 @@ namespace MelonDSAndroid {
     extern void pause();
     extern void resume();
     extern void reset();
+    extern void flushSaveFiles();
     extern bool saveState(const char* path);
     extern bool loadState(const char* path);
     extern bool loadRewindState(melonDS::RewindSaveState rewindSaveState);

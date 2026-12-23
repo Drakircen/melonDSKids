@@ -97,6 +97,9 @@ object MelonEmulator {
 
 	external fun stopEmulation()
 
+    /** Writes the save files of the game right away. Returns false if no game is running. */
+    external fun flushSaveFiles(): Boolean
+
     fun saveState(path: Uri): Boolean {
         return saveStateInternal(path.toString())
     }

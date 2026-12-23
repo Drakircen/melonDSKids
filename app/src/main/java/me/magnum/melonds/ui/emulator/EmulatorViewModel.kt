@@ -36,7 +36,9 @@ import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import me.magnum.melonds.MelonEmulator
 import me.magnum.melonds.common.romprocessors.RomFileProcessorFactory
 import me.magnum.melonds.common.runtime.ScreenshotFrameBufferProvider
@@ -74,6 +76,7 @@ import me.magnum.melonds.domain.services.EmulatorManager
 import me.magnum.melonds.impl.emulator.EmulatorSession
 import me.magnum.melonds.impl.layout.UILayoutProvider
 import me.magnum.melonds.kids.KidSettings
+import me.magnum.melonds.kids.KidSnapshots
 import me.magnum.melonds.ui.emulator.component.RetroAchievementsSubmissionHandler
 import me.magnum.melonds.ui.emulator.firmware.FirmwarePauseMenuOption
 import me.magnum.melonds.ui.emulator.model.EmulatorState
@@ -117,11 +120,24 @@ class EmulatorViewModel @Inject constructor(
     private val emulatorSession: EmulatorSession,
     private val retroAchievementsSubmissionHandler: RetroAchievementsSubmissionHandler,
     private val kidSettings: KidSettings,
+    private val kidSnapshots: KidSnapshots,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
     private val sessionCoroutineScope = EmulatorSessionCoroutineScope()
     private var raSessionJob: Job? = null
+
+    private var currentLaunchArgs: LaunchArgs? = null
+    private var launchJob: Job? = null
+    private var relaunchJob: Job? = null
+    private var leaveJob: Job? = null
+
+    // Never needs the main thread, which waits for it when the app is closed
+    private val leaveScope = CoroutineScope(Dispatchers.IO)
+    private var isInForeground = false
+
+    // Unlike the state, this changes as soon as the emulator is stopped
+    private var isEmulatorStarted = false
 
     private val _emulatorState = MutableStateFlow<EmulatorState>(EmulatorState.Uninitialized)
     val emulatorState = _emulatorState.asStateFlow()
@@ -180,14 +196,62 @@ class EmulatorViewModel @Inject constructor(
     }
 
     fun relaunchWithNewArgs(args: LaunchArgs) {
-        if (_emulatorState.value.isRunning()) {
-            stopEmulator()
+        relaunchJob?.cancel()
+        relaunchJob = viewModelScope.launch {
+            // The current game could still be loading, or be saving its progress
+            launchJob?.join()
+            leaveJob?.join()
+            if (_emulatorState.value.isRunning()) {
+                stopEmulator()
+            }
+            launchEmulator(args)
         }
-        launchEmulator(args)
+    }
+
+    /** Whether the game is about to run. */
+    fun isLaunching(args: LaunchArgs): Boolean {
+        val isLaunching = when (_emulatorState.value) {
+            is EmulatorState.ValidatingRom,
+            EmulatorState.LoadingRom,
+            is EmulatorState.ValidatingFirmware,
+            EmulatorState.LoadingFirmware -> true
+            else -> false
+        }
+        return isLaunching && args.isSameGameAs(currentLaunchArgs)
+    }
+
+    fun onEnterForeground() {
+        isInForeground = true
+    }
+
+    /** Saves the progress of the game, which should already be paused, because the app could be closed at any time from now on. */
+    fun onLeaveForeground() {
+        isInForeground = false
+        if (!isEmulatorStarted) {
+            return
+        }
+
+        val rom = getRunningKidRom()
+        leaveJob = leaveScope.launch {
+            if (rom != null) {
+                kidSnapshots.save(rom)
+            } else {
+                emulatorManager.flushSaveFiles()
+            }
+        }
+    }
+
+    private fun getRunningKidRom(): Rom? {
+        return (_emulatorState.value as? EmulatorState.RunningRom)?.rom?.takeIf { kidSettings.isEnabled }
     }
 
     fun onRomLaunchValidated(rom: Rom) {
-        viewModelScope.launch {
+        if ((_emulatorState.value as? EmulatorState.ValidatingRom)?.rom != rom) {
+            // Another game has been launched in the meantime
+            return
+        }
+
+        launchJob = viewModelScope.launch {
             launchRom(rom)
         }
     }
@@ -199,6 +263,7 @@ class EmulatorViewModel @Inject constructor(
     }
 
     private fun launchEmulator(args: LaunchArgs) {
+        currentLaunchArgs = args
         when (args) {
             is LaunchArgs.RomObject -> loadRom(args.rom)
             is LaunchArgs.RomUri -> loadRom(args.uri)
@@ -271,6 +336,14 @@ class EmulatorViewModel @Inject constructor(
                 if (!result.isGbaLoadSuccessful) {
                     _toastEvent.tryEmit(ToastEvent.GbaLoadFailed)
                 }
+                isEmulatorStarted = true
+                if (kidSettings.isEnabled) {
+                    continueWhereLeftOff(rom)
+                }
+                if (!isInForeground) {
+                    // Pausing doesn't have any effect before the emulator has started
+                    emulatorManager.pauseEmulator()
+                }
                 _emulatorState.value = EmulatorState.RunningRom(rom)
                 startTrackingFps()
                 startTrackingPlayTime(rom)
@@ -296,6 +369,7 @@ class EmulatorViewModel @Inject constructor(
                         _emulatorState.value = EmulatorState.FirmwareLoadError(result.reason)
                     }
                     FirmwareLaunchResult.LaunchSuccessful -> {
+                        isEmulatorStarted = true
                         _emulatorState.value = EmulatorState.RunningFirmware(consoleType)
                         startTrackingFps()
                     }
@@ -355,6 +429,21 @@ class EmulatorViewModel @Inject constructor(
         }
     }
 
+    private suspend fun continueWhereLeftOff(rom: Rom) {
+        if (!kidSnapshots.restore(rom)) {
+            return
+        }
+
+        if (isInForeground) {
+            sessionCoroutineScope.launch {
+                delay(5.seconds)
+                kidSnapshots.onRestored(rom)
+            }
+        } else {
+            kidSnapshots.onRestored(rom)
+        }
+    }
+
     fun pauseEmulator(showPauseMenu: Boolean) {
         sessionCoroutineScope.launch {
             emulatorManager.pauseEmulator()
@@ -387,6 +476,7 @@ class EmulatorViewModel @Inject constructor(
     fun resetEmulator() {
         if (_emulatorState.value.isRunning()) {
             sessionCoroutineScope.launch {
+                getRunningKidRom()?.let { kidSnapshots.forget(it) }
                 emulatorManager.resetEmulator()
                 _achievementsEvent.emit(RAEventUi.Reset)
             }
@@ -398,7 +488,15 @@ class EmulatorViewModel @Inject constructor(
             _uiEvent.tryEmit(EmulatorUiEvent.ShowPendingSubmissionsDialog)
             retroAchievementsSubmissionHandler.retrySubmissionsImmediately()
         } else {
-            stopEmulatorAndExit()
+            val rom = getRunningKidRom()
+            if (rom == null) {
+                stopEmulatorAndExit()
+            } else {
+                viewModelScope.launch {
+                    kidSnapshots.save(rom)
+                    stopEmulatorAndExit()
+                }
+            }
         }
     }
 
@@ -406,11 +504,13 @@ class EmulatorViewModel @Inject constructor(
         viewModelScope.launch {
             _achievementsEvent.emit(RAEventUi.Reset)
         }
+        isEmulatorStarted = false
         emulatorManager.stopEmulator()
         screenshotFrameBufferProvider.clearBuffer()
     }
 
     private fun stopEmulatorAndExit() {
+        isEmulatorStarted = false
         emulatorManager.stopEmulator()
         _uiEvent.tryEmit(EmulatorUiEvent.CloseEmulator)
     }
@@ -419,7 +519,8 @@ class EmulatorViewModel @Inject constructor(
         sessionCoroutineScope.launch {
             var lastTime = System.currentTimeMillis()
             while (isActive) {
-                delay(1000)
+                // Each update writes the list of games to storage
+                delay(30.seconds)
                 val now = System.currentTimeMillis()
                 romsRepository.addRomPlayTime(rom, (now - lastTime).milliseconds)
                 lastTime = now
@@ -474,6 +575,7 @@ class EmulatorViewModel @Inject constructor(
                     FirmwarePauseMenuOption.SETTINGS -> _uiEvent.tryEmit(EmulatorUiEvent.OpenScreen.SettingsScreen)
                     FirmwarePauseMenuOption.RESET -> resetEmulator()
                     FirmwarePauseMenuOption.EXIT -> {
+                        isEmulatorStarted = false
                         emulatorManager.stopEmulator()
                         _uiEvent.tryEmit(EmulatorUiEvent.CloseEmulator)
                     }
@@ -676,6 +778,8 @@ class EmulatorViewModel @Inject constructor(
                             EmulatorEvent.Stop.Reason.BadExceptionRegion -> _toastEvent.tryEmit(ToastEvent.InternalError)
                             EmulatorEvent.Stop.Reason.PowerOff -> { /* no-op */ }
                         }
+                        // The game can't continue from here
+                        getRunningKidRom()?.let { rom -> kidSnapshots.forget(rom) }
                         stopEmulatorAndExit()
                     }
                 }
@@ -1072,6 +1176,16 @@ class EmulatorViewModel @Inject constructor(
     override fun onCleared() {
         super.onCleared()
         sessionCoroutineScope.cancel()
+        if (isEmulatorStarted) {
+            // Closed by the system, such as by swiping the app away. If the app survives, the next game can't start while this one is still there
+            isEmulatorStarted = false
+            runBlocking {
+                withTimeoutOrNull(2.seconds) {
+                    leaveJob?.join()
+                }
+            }
+            emulatorManager.stopEmulator()
+        }
         emulatorManager.cleanEmulator()
     }
 

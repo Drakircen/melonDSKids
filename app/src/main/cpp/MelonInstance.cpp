@@ -557,6 +557,15 @@ void MelonInstance::requestFirmwareSaveWrite(const u8* saveData, u32 saveLength,
         firmwareSave->RequestFlush(saveData, saveLength, writeOffset, writeLength);
 }
 
+void MelonInstance::flushSaveFiles()
+{
+    for (auto saveManager : { ndsSave.get(), gbaSave.get(), firmwareSave.get() })
+    {
+        if (saveManager)
+            saveManager->FlushNow();
+    }
+}
+
 bool MelonInstance::saveState(Savestate* state)
 {
     if (!retroAchievementsManager->DoSavestate(state))

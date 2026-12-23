@@ -16,6 +16,7 @@
 #include "JniEnvHandler.h"
 #include "AndroidMelonEventMessenger.h"
 #include "MelonDSAndroidInterface.h"
+#include "EmulatorTaskQueue.h"
 #include "MelonDSAndroidConfiguration.h"
 #include "MelonDSAndroidCameraHandler.h"
 #include "RetroAchievementsMapper.h"
@@ -37,13 +38,13 @@ void* emulate(void*);
 MelonDSAndroid::RomGbaSlotConfig* buildGbaSlotConfig(GbaSlotType slotType, const char* romPath, const char* savePath);
 
 pthread_t emuThread;
-pthread_mutex_t emuThreadMutex;
-pthread_cond_t emuThreadCond;
+// Never destroyed, because other threads may still try to wake up the emulation thread while it's stopping
+pthread_mutex_t emuThreadMutex = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t emuThreadCond = PTHREAD_COND_INITIALIZER;
 
 bool started = false;
 bool stop;
 bool paused;
-std::atomic_bool isThreadReallyPaused = false;
 int observedFrames = 0;
 float fps = 0;
 int targetFps;
@@ -52,11 +53,19 @@ bool limitFps = true;
 bool isFastForwardEnabled = false;
 
 jobject globalCameraManager;
-MelonDSAndroidCameraHandler* androidCameraHandler;
+MelonDSAndroidCameraHandler* androidCameraHandler = nullptr;
 
 static const int64_t FRAME_DURATION_60FPS_NS = 16666666;
 static const int64_t FRAME_DURATION_1000FPS_NS = 1000000; // 1ms. Used as frame time when fast-forward is enabled
 ThreadSafePerformanceHintSession* performanceHintSession = nullptr;
+
+// How long to wait for the end of the current frame before giving up on accessing the emulated console
+static const std::chrono::milliseconds TASK_TIMEOUT(3000);
+EmulatorTaskQueue emulatorTaskQueue([] {
+    pthread_mutex_lock(&emuThreadMutex);
+    pthread_cond_broadcast(&emuThreadCond);
+    pthread_mutex_unlock(&emuThreadMutex);
+});
 
 extern "C"
 {
@@ -243,13 +252,11 @@ JNIEXPORT void JNICALL
 Java_me_magnum_melonds_MelonEmulator_startEmulation(JNIEnv* env, jobject thiz)
 {
     stop = false;
-    isThreadReallyPaused = false;
     limitFps = true;
     targetFps = 60;
     isFastForwardEnabled = false;
 
-    pthread_mutex_init(&emuThreadMutex, NULL);
-    pthread_cond_init(&emuThreadCond, NULL);
+    emulatorTaskQueue.open();
     pthread_create(&emuThread, NULL, emulate, NULL);
     pthread_setname_np(emuThread, "EmulatorThread");
 
@@ -340,88 +347,69 @@ Java_me_magnum_melonds_MelonEmulator_resumeEmulation(JNIEnv* env, jobject thiz)
 }
 
 JNIEXPORT void JNICALL
-Java_me_magnum_melonds_MelonEmulator_resetEmulation(JNIEnv* env, jobject thiz) {
-    pthread_mutex_lock(&emuThreadMutex);
-    if (!stop) {
-        if (paused) {
-            pthread_mutex_unlock(&emuThreadMutex);
-        } else {
-            pthread_mutex_unlock(&emuThreadMutex);
-            Java_me_magnum_melonds_MelonEmulator_pauseEmulation(env, thiz);
-        }
-
-        // Make sure that the thread is really paused to avoid data corruption
-        while (!isThreadReallyPaused);
+Java_me_magnum_melonds_MelonEmulator_resetEmulation(JNIEnv* env, jobject thiz)
+{
+    bool wasReset = emulatorTaskQueue.run([] {
         MelonDSAndroid::reset();
+        return true;
+    }, TASK_TIMEOUT);
+
+    if (wasReset)
         Java_me_magnum_melonds_MelonEmulator_resumeEmulation(env, thiz);
-    } else {
-        // If the emulation is stopping, just ignore it
-        pthread_mutex_unlock(&emuThreadMutex);
-    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_me_magnum_melonds_MelonEmulator_flushSaveFiles(JNIEnv* env, jobject thiz)
+{
+    return emulatorTaskQueue.run([] {
+        MelonDSAndroid::flushSaveFiles();
+        return true;
+    }, TASK_TIMEOUT);
 }
 
 JNIEXPORT jboolean JNICALL
 Java_me_magnum_melonds_MelonEmulator_saveStateInternal(JNIEnv* env, jobject thiz, jstring path)
 {
-    const char* saveStatePath = path == nullptr ? nullptr : env->GetStringUTFChars(path, JNI_FALSE);
-    return MelonDSAndroid::saveState(saveStatePath);
+    const char* pathString = env->GetStringUTFChars(path, nullptr);
+    std::string saveStatePath = pathString;
+    env->ReleaseStringUTFChars(path, pathString);
+
+    return emulatorTaskQueue.run([&saveStatePath] { return MelonDSAndroid::saveState(saveStatePath.c_str()); }, TASK_TIMEOUT);
 }
 
 JNIEXPORT jboolean JNICALL
 Java_me_magnum_melonds_MelonEmulator_loadStateInternal(JNIEnv* env, jobject thiz, jstring path)
 {
-    const char* saveStatePath = path == nullptr ? nullptr : env->GetStringUTFChars(path, JNI_FALSE);
-    return MelonDSAndroid::loadState(saveStatePath);
+    const char* pathString = env->GetStringUTFChars(path, nullptr);
+    std::string saveStatePath = pathString;
+    env->ReleaseStringUTFChars(path, pathString);
+
+    return emulatorTaskQueue.run([&saveStatePath] { return MelonDSAndroid::loadState(saveStatePath.c_str()); }, TASK_TIMEOUT);
 }
 
 JNIEXPORT jboolean JNICALL
-Java_me_magnum_melonds_MelonEmulator_loadRewindState(JNIEnv* env, jobject thiz, jobject rewindSaveState) {
-    bool result = true;
+Java_me_magnum_melonds_MelonEmulator_loadRewindState(JNIEnv* env, jobject thiz, jobject rewindSaveState)
+{
+    jclass rewindSaveStateClass = env->FindClass("me/magnum/melonds/ui/emulator/rewind/model/RewindSaveState");
+    jfieldID bufferField = env->GetFieldID(rewindSaveStateClass, "buffer", "Ljava/nio/ByteBuffer;");
+    jfieldID bufferContentSizeField = env->GetFieldID(rewindSaveStateClass, "bufferContentSize", "J");
+    jfieldID screenshotBufferField = env->GetFieldID(rewindSaveStateClass, "screenshotBuffer", "Ljava/nio/ByteBuffer;");
+    jfieldID frameField = env->GetFieldID(rewindSaveStateClass, "frame", "I");
+    jobject buffer = env->GetObjectField(rewindSaveState, bufferField);
+    jlong bufferContentSize = env->GetLongField(rewindSaveState, bufferContentSizeField);
+    jobject screenshotBuffer = env->GetObjectField(rewindSaveState, screenshotBufferField);
+    jint frame = (int) env->GetIntField(rewindSaveState, frameField);
 
-    pthread_mutex_lock(&emuThreadMutex);
-    if (!stop) {
-        bool wasPaused = paused;
-        if (paused) {
-            pthread_mutex_unlock(&emuThreadMutex);
-        } else {
-            pthread_mutex_unlock(&emuThreadMutex);
-            Java_me_magnum_melonds_MelonEmulator_pauseEmulation(env, thiz);
-        }
+    melonDS::RewindSaveState state = melonDS::RewindSaveState {
+        .buffer = (u8*) env->GetDirectBufferAddress(buffer),
+        .bufferSize = (u32) env->GetDirectBufferCapacity(buffer),
+        .bufferContentSize = (u32) bufferContentSize,
+        .screenshot = (u8*) env->GetDirectBufferAddress(screenshotBuffer),
+        .screenshotSize = (u32) env->GetDirectBufferCapacity(screenshotBuffer),
+        .frame = frame
+    };
 
-        jclass rewindSaveStateClass = env->FindClass("me/magnum/melonds/ui/emulator/rewind/model/RewindSaveState");
-        jfieldID bufferField = env->GetFieldID(rewindSaveStateClass, "buffer", "Ljava/nio/ByteBuffer;");
-        jfieldID bufferContentSizeField = env->GetFieldID(rewindSaveStateClass, "bufferContentSize", "J");
-        jfieldID screenshotBufferField = env->GetFieldID(rewindSaveStateClass, "screenshotBuffer", "Ljava/nio/ByteBuffer;");
-        jfieldID frameField = env->GetFieldID(rewindSaveStateClass, "frame", "I");
-        jobject buffer = env->GetObjectField(rewindSaveState, bufferField);
-        jlong bufferContentSize = env->GetLongField(rewindSaveState, bufferContentSizeField);
-        jobject screenshotBuffer = env->GetObjectField(rewindSaveState, screenshotBufferField);
-        jint frame = (int) env->GetIntField(rewindSaveState, frameField);
-
-        // Make sure that the thread is really paused to avoid data corruption
-        while (!isThreadReallyPaused);
-
-        melonDS::RewindSaveState state = melonDS::RewindSaveState {
-            .buffer = (u8*) env->GetDirectBufferAddress(buffer),
-            .bufferSize = (u32) env->GetDirectBufferCapacity(buffer),
-            .bufferContentSize = (u32) bufferContentSize,
-            .screenshot = (u8*) env->GetDirectBufferAddress(screenshotBuffer),
-            .screenshotSize = (u32) env->GetDirectBufferCapacity(screenshotBuffer),
-            .frame = frame
-        };
-
-        result = MelonDSAndroid::loadRewindState(state);
-
-        // Resume emulation if it was running
-        if (!wasPaused) {
-            Java_me_magnum_melonds_MelonEmulator_resumeEmulation(env, thiz);
-        }
-    } else {
-        // If the emulation is stopping, just ignore it
-        pthread_mutex_unlock(&emuThreadMutex);
-    }
-
-    return result;
+    return emulatorTaskQueue.run([state] { return MelonDSAndroid::loadRewindState(state); }, TASK_TIMEOUT);
 }
 
 JNIEXPORT jobject JNICALL
@@ -463,8 +451,6 @@ Java_me_magnum_melonds_MelonEmulator_stopEmulation(JNIEnv* env, jobject thiz)
         pthread_mutex_unlock(&emuThreadMutex);
 
         pthread_join(emuThread, NULL);
-        pthread_mutex_destroy(&emuThreadMutex);
-        pthread_cond_destroy(&emuThreadCond);
     }
 
     MelonDSAndroid::cleanup();
@@ -474,6 +460,7 @@ Java_me_magnum_melonds_MelonEmulator_stopEmulation(JNIEnv* env, jobject thiz)
     globalCameraManager = nullptr;
 
     delete androidCameraHandler;
+    androidCameraHandler = nullptr;
 }
 
 JNIEXPORT void JNICALL
@@ -627,15 +614,15 @@ void* emulate(void*)
 
     for (;;)
     {
+        emulatorTaskQueue.runTasks();
+
         pthread_mutex_lock(&emuThreadMutex);
         if (paused) {
-            isThreadReallyPaused = true;
-            while (paused && !stop)
+            while (paused && !stop && !emulatorTaskQueue.hasTasks())
                 pthread_cond_wait(&emuThreadCond, &emuThreadMutex);
 
             frameLimitError = 0;
             lastTick = getCurrentMillis();
-            isThreadReallyPaused = false;
         }
 
         if (stop) {
@@ -643,7 +630,12 @@ void* emulate(void*)
             break;
         }
 
+        bool isStillPaused = paused;
         pthread_mutex_unlock(&emuThreadMutex);
+
+        // Only woken up to run a task
+        if (isStillPaused)
+            continue;
 
         auto frameStart = std::chrono::steady_clock::now();
 
@@ -694,6 +686,8 @@ void* emulate(void*)
             observedFrames = 0;
         }
     }
+
+    emulatorTaskQueue.close();
 
     if (performanceHintSession != nullptr) {
         performanceHintSession->destroySession();

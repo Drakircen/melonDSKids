@@ -25,6 +25,18 @@ sealed class LaunchArgs {
         }
     }
 
+    /** Whether both launch the same game, even if they come from different places. */
+    fun isSameGameAs(other: LaunchArgs?): Boolean {
+        val uri = getRomUri()
+        return if (uri != null) uri == other?.getRomUri() else this == other
+    }
+
+    private fun getRomUri(): Uri? = when (this) {
+        is RomObject -> rom.uri
+        is RomUri -> uri
+        is RomPath, is Firmware -> null
+    }
+
     companion object {
         fun fromSavedStateHandle(savedStateHandle: SavedStateHandle): LaunchArgs? {
             return if (savedStateHandle.get<Boolean>(EmulatorActivity.KEY_BOOT_FIRMWARE_ONLY) == true) {

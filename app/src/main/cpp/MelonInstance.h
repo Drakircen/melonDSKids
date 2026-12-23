@@ -61,6 +61,7 @@ public:
     void requestNdsSaveWrite(const u8* saveData, u32 saveLength, u32 writeOffset, u32 writeLength);
     void requestGbaSaveWrite(const u8* saveData, u32 saveLength, u32 writeOffset, u32 writeLength);
     void requestFirmwareSaveWrite(const u8* saveData, u32 saveLength, u32 writeOffset, u32 writeLength);
+    void flushSaveFiles();
     bool saveState(Savestate* state);
     bool loadState(Savestate* state);
     RewindWindow getRewindWindow();

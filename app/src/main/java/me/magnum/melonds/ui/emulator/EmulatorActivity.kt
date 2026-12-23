@@ -178,6 +178,7 @@ class EmulatorActivity : AppCompatActivity() {
     // Only available while a game is running in kid mode
     private var kidControls: KidControls? = null
     private var kidParentMenu: KidParentMenu? = null
+    private var kidErrorDialog: AlertDialog? = null
     private val kidMenuHost = object : KidParentMenu.Host {
         override val isSpeedShown get() = viewModel.getFpsCounterPosition() != FpsCounterPosition.HIDDEN
         override val isLidClosed get() = melonTouchHandler.isLidClosed
@@ -780,16 +781,19 @@ class EmulatorActivity : AppCompatActivity() {
             return
 
         val currentState = viewModel.emulatorState.value
+        if (kidSettings.isEnabled) {
+            // Kids can't answer questions, and nothing gets lost by switching
+            if (!launchArgs.matchesRunningState(currentState) && !viewModel.isLaunching(launchArgs)) {
+                closeKidErrorDialog()
+                setIntent(intent)
+                viewModel.relaunchWithNewArgs(launchArgs)
+            }
+            return
+        }
+
         if (currentState.isRunning()) {
             // If the same ROM/firmware is already running, ignore the intent
             if (launchArgs.matchesRunningState(currentState)) {
-                return
-            }
-
-            if (kidControls != null) {
-                // Kids can't answer questions, and nothing gets lost by switching
-                setIntent(intent)
-                viewModel.relaunchWithNewArgs(launchArgs)
                 return
             }
 
@@ -818,6 +822,7 @@ class EmulatorActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        viewModel.onEnterForeground()
         choreographerFrameRenderer.startRendering()
         emulatorMotionManager.resume()
 
@@ -908,6 +913,10 @@ class EmulatorActivity : AppCompatActivity() {
         }
         kidParentMenu = kidControls?.let { KidParentMenu(this, it, kidSettings, kidMenuHost) }
         binding.kidOverlay.isVisible = isEnabled
+        if (isEnabled) {
+            // The game always starts with the DS open
+            melonTouchHandler.openLid()
+        }
         // The game must not hear the fake blowing sound all the time
         MelonEmulator.setMicrophoneEnabled(if (isEnabled) viewModel.isDeviceMicrophoneUsed(rom) else frontendInputHandler.microphoneEnabled)
         setupSoftInput(viewModel.runtimeLayout.value)
@@ -1128,7 +1137,7 @@ class EmulatorActivity : AppCompatActivity() {
 
     /** The [details] are for the grown-up that gets called. */
     private fun showKidErrorDialog(details: String) {
-        AlertDialog.Builder(this)
+        kidErrorDialog = AlertDialog.Builder(this)
             .setTitle(R.string.kid_error)
             .setMessage(getString(R.string.kid_error_message, details))
             .setPositiveButton(R.string.ok, null)
@@ -1136,6 +1145,14 @@ class EmulatorActivity : AppCompatActivity() {
                 finish()
             }
             .show()
+    }
+
+    private fun closeKidErrorDialog() {
+        kidErrorDialog?.setOnDismissListener(null)
+        kidErrorDialog?.dismiss()
+        kidErrorDialog = null
+        activeOverlays.removeActiveOverlay(EmulatorOverlay.ROM_LOAD_ERROR_DIALOG)
+        activeOverlays.removeActiveOverlay(EmulatorOverlay.ROM_NOT_FOUND_DIALOG)
     }
 
     private fun showFirmwareLoadErrorDialog(error: EmulatorState.FirmwareLoadError) {
@@ -1184,6 +1201,7 @@ class EmulatorActivity : AppCompatActivity() {
         emulatorMotionManager.pause()
         binding.kidOverlay.releaseAll()
         viewModel.pauseEmulator(false)
+        viewModel.onLeaveForeground()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -1207,6 +1225,7 @@ class EmulatorActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         kidParentMenu?.dismiss()
+        closeKidErrorDialog()
         emulatorMotionManager.stop()
         frameRenderCoordinator.stop()
         presentation?.dismiss()

@@ -203,6 +203,10 @@ class AndroidEmulatorManager(
         return MelonEmulator.loadRewindState(rewindSaveState)
     }
 
+    override suspend fun flushSaveFiles(): Boolean = withContext(Dispatchers.IO) {
+        MelonEmulator.flushSaveFiles()
+    }
+
     override suspend fun saveState(saveStateFileUri: Uri): Boolean = withContext(Dispatchers.IO) {
         MelonEmulator.saveState(saveStateFileUri)
     }

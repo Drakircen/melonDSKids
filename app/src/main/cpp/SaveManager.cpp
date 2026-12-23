@@ -143,6 +143,14 @@ void SaveManager::CheckFlush()
     Platform::Mutex_Unlock(SecondaryBufferLock);
 }
 
+void SaveManager::FlushNow()
+{
+    if (Path.empty()) return;
+
+    CheckFlush();
+    FlushSecondaryBuffer();
+}
+
 void SaveManager::run()
 {
     for (;;)
