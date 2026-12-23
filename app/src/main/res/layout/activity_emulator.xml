@@ -19,6 +19,12 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
+    <me.magnum.melonds.kids.KidOverlay
+            android:id="@+id/kid_overlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
     <TextView
             android:id="@+id/textFps"
             android:layout_width="wrap_content"

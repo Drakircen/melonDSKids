@@ -60,6 +60,7 @@ import me.magnum.melonds.domain.model.Rect
 import me.magnum.melonds.domain.model.SaveStateSlot
 import me.magnum.melonds.domain.model.layout.Insets
 import me.magnum.melonds.domain.model.layout.LayoutComponent
+import me.magnum.melonds.domain.model.layout.LayoutConfiguration
 import me.magnum.melonds.domain.model.layout.ScreenFold
 import me.magnum.melonds.domain.model.rewind.RewindWindowPosition
 import me.magnum.melonds.domain.model.rom.Rom
@@ -72,6 +73,8 @@ import me.magnum.melonds.impl.emulator.LifecycleOwnerProvider
 import me.magnum.melonds.impl.layout.DeviceLayoutDisplayMapper
 import me.magnum.melonds.impl.layout.SecondaryDisplaySelector
 import me.magnum.melonds.impl.system.AppForegroundStateObserver
+import me.magnum.melonds.kids.KidControls
+import me.magnum.melonds.kids.KidSettings
 import me.magnum.melonds.parcelables.RomInfoParcelable
 import me.magnum.melonds.parcelables.RomParcelable
 import me.magnum.melonds.ui.cheats.CheatsActivity
@@ -164,6 +167,12 @@ class EmulatorActivity : AppCompatActivity() {
 
     @Inject
     lateinit var appForegroundStateObserver: AppForegroundStateObserver
+
+    @Inject
+    lateinit var kidSettings: KidSettings
+
+    // Only available while a game is running in kid mode
+    private var kidControls: KidControls? = null
 
     private var presentation: ExternalPresentation? = null
 
@@ -346,9 +355,15 @@ class EmulatorActivity : AppCompatActivity() {
             if (newWidth != oldWith || newHeight != oldHeight) {
                 updateRendererScreenAreas()
                 viewModel.setUiSize(newWidth, newHeight)
+                if (kidControls != null) {
+                    // Views can't be replaced in the middle of a layout pass
+                    handler.post { setupSoftInput(viewModel.runtimeLayout.value) }
+                }
             }
         }
         binding.viewLayoutControls.addOnLayoutChangeListener(layoutChangeListener)
+        binding.kidOverlay.inputListener = melonTouchHandler
+        binding.kidOverlay.onBlow = { MelonEmulator.setMicrophoneEnabled(it) }
 
         updateOrientation(resources.configuration)
         disableScreenTimeOut()
@@ -544,6 +559,7 @@ class EmulatorActivity : AppCompatActivity() {
         lifecycleScope.launch {
             lifecycle.repeatOnLifecycle(Lifecycle.State.CREATED) {
                 viewModel.emulatorState.collectLatest {
+                    setupKidMode((it as? EmulatorState.RunningRom)?.rom)
                     when (it) {
                         is EmulatorState.Uninitialized -> {
                             binding.viewLayoutControls.isInvisible = true
@@ -795,7 +811,28 @@ class EmulatorActivity : AppCompatActivity() {
         }
     }
 
-    private fun setupSoftInput(layoutConfiguration: RuntimeInputLayoutConfiguration?) {
+    /** Replaces the usual controls while the given game is running, unless the kid mode is off. */
+    private fun setupKidMode(rom: Rom?) {
+        val isEnabled = rom != null && kidSettings.isEnabled
+        val isUnchanged = if (isEnabled) kidControls?.rom?.hasSameFileAsRom(rom) == true else kidControls == null
+        if (isUnchanged) {
+            return
+        }
+
+        kidControls?.release()
+        kidControls = if (isEnabled) {
+            KidControls(rom, kidSettings, binding.kidOverlay) { setupSoftInput(viewModel.runtimeLayout.value) }
+        } else {
+            null
+        }
+        binding.kidOverlay.isVisible = isEnabled
+        // The fake blowing sound must not be heard by the game all the time
+        MelonEmulator.setMicrophoneEnabled(if (isEnabled) false else frontendInputHandler.microphoneEnabled)
+        setupSoftInput(viewModel.runtimeLayout.value)
+    }
+
+    private fun setupSoftInput(runtimeLayout: RuntimeInputLayoutConfiguration?) {
+        val layoutConfiguration = getKidLayout(runtimeLayout) ?: runtimeLayout
         if (layoutConfiguration != null) {
             setLayoutOrientation(layoutConfiguration.layoutOrientation)
             with(binding.viewLayoutControls) {
@@ -816,6 +853,21 @@ class EmulatorActivity : AppCompatActivity() {
             binding.viewLayoutControls.destroyLayout()
             presentation?.layoutView?.destroyLayout()
         }
+    }
+
+    private fun getKidLayout(runtimeLayout: RuntimeInputLayoutConfiguration?): RuntimeInputLayoutConfiguration? {
+        val kidControls = kidControls ?: return null
+        val width = binding.viewLayoutControls.width
+        val height = binding.viewLayoutControls.height
+        if (runtimeLayout == null || width == 0 || height == 0) {
+            return null
+        }
+
+        binding.kidOverlay.isHapticFeedbackOn = runtimeLayout.isHapticFeedbackEnabled
+        return runtimeLayout.copy(
+            layoutOrientation = LayoutConfiguration.LayoutOrientation.LANDSCAPE,
+            layout = kidControls.buildLayout(width, height),
+        )
     }
 
     private fun swapScreen() {
