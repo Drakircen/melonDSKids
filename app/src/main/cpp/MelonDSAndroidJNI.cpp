@@ -20,6 +20,7 @@
 #include "MelonDSAndroidConfiguration.h"
 #include "MelonDSAndroidCameraHandler.h"
 #include "RetroAchievementsMapper.h"
+#include "performancehint/EmulationThreads.h"
 #include "performancehint/ThreadSafePerformanceHintSession.h"
 #include "performancehint/PerformanceHintManagerFactory.h"
 
@@ -51,6 +52,7 @@ int targetFps;
 float fastForwardSpeedMultiplier;
 bool limitFps = true;
 bool isFastForwardEnabled = false;
+std::atomic_bool useFastCoresOnly = false;
 
 jobject globalCameraManager;
 MelonDSAndroidCameraHandler* androidCameraHandler = nullptr;
@@ -246,6 +248,12 @@ Java_me_magnum_melonds_MelonEmulator_loadRomInternal(JNIEnv* env, jobject thiz, 
 JNIEXPORT jint JNICALL
 Java_me_magnum_melonds_MelonEmulator_bootFirmwareInternal(JNIEnv* env, jobject thiz) {
     return MelonDSAndroid::bootFirmware();
+}
+
+JNIEXPORT void JNICALL
+Java_me_magnum_melonds_MelonEmulator_setUseFastCoresOnly(JNIEnv* env, jobject thiz, jboolean enabled)
+{
+    useFastCoresOnly = enabled;
 }
 
 JNIEXPORT void JNICALL
@@ -604,12 +612,14 @@ void* emulate(void*)
     double lastMeasureFpsTick = startTick;
     double frameLimitError = 0.0;
 
+    EmulationThreads::onEmulationStarted(useFastCoresOnly);
     MelonDSAndroid::start();
 
+    uint32_t threadsVersion = EmulationThreads::getVersion();
     auto manager = PerformanceHintManagerFactory::create(jniEnvHandler);
     performanceHintSession = new ThreadSafePerformanceHintSession(std::move(manager));
     if (performanceHintSession != nullptr) {
-        performanceHintSession->createSession(gettid(), FRAME_DURATION_60FPS_NS);
+        performanceHintSession->createSession(EmulationThreads::getThreadIds(), FRAME_DURATION_60FPS_NS);
     }
 
     for (;;)
@@ -642,6 +652,12 @@ void* emulate(void*)
         u32 nLines = MelonDSAndroid::loop();
 
         auto frameDuration = std::chrono::steady_clock::now() - frameStart;
+        if (threadsVersion != EmulationThreads::getVersion()) [[unlikely]]
+        {
+            threadsVersion = EmulationThreads::getVersion();
+            if (performanceHintSession != nullptr)
+                performanceHintSession->updateThreads(EmulationThreads::getThreadIds());
+        }
         if (performanceHintSession != nullptr)
             performanceHintSession->reportActualWorkDuration(std::chrono::nanoseconds(frameDuration).count());
 
@@ -697,5 +713,6 @@ void* emulate(void*)
     }
 
     MelonDSAndroid::stop();
+    EmulationThreads::onEmulationStopped();
     pthread_exit(NULL);
 }

@@ -167,7 +167,7 @@ class SharedPreferencesSettingsRepository(
             audioInterpolation = getAudioInterpolation(),
             audioBitrate = getAudioBitrate(),
             volume = getVolume(),
-            audioLatency = AudioLatency.LOW,
+            audioLatency = getAudioLatency(),
             micSource = getMicSource(),
             firmwareConfiguration = getFirmwareConfiguration(),
             rendererConfiguration = renderConfigurationFlow.first(),
@@ -372,7 +372,7 @@ class SharedPreferencesSettingsRepository(
     }
 
     override fun getAudioLatency(): AudioLatency {
-        val audioLatencyPreference = preferences.getString("audio_latency", "medium")!!
+        val audioLatencyPreference = preferences.getString("audio_latency", "low")!!
         return enumValueOfIgnoreCase(audioLatencyPreference)
     }
 

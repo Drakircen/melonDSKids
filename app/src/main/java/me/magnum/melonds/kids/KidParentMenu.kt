@@ -115,6 +115,10 @@ class KidParentMenu(
                 host.toggleSpeed()
                 showMenu()
             },
+            Entry(option(R.string.kid_fast_cores, onOff(settings.useFastCoresOnly))) {
+                settings.useFastCoresOnly = !settings.useFastCoresOnly
+                showMenu()
+            },
             Entry(context.getString(if (host.isLidClosed) R.string.kid_open_lid else R.string.kid_close_lid)) {
                 host.toggleLid()
                 host.resumeGame()

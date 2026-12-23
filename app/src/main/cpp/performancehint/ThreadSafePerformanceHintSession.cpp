@@ -4,11 +4,23 @@ ThreadSafePerformanceHintSession::ThreadSafePerformanceHintSession(std::unique_p
 {
 }
 
-void ThreadSafePerformanceHintSession::createSession(pid_t threadId, int64_t targetDurationNs)
+void ThreadSafePerformanceHintSession::createSession(const std::vector<int32_t>& threadIds, int64_t targetDurationNs)
 {
     std::lock_guard<std::mutex> lock(sessionMutex);
-    manager->createSession(threadId, targetDurationNs);
+    this->targetDurationNs = targetDurationNs;
+    manager->createSession(threadIds, targetDurationNs);
     sessionActive = true;
+}
+
+void ThreadSafePerformanceHintSession::updateThreads(const std::vector<int32_t>& threadIds)
+{
+    std::lock_guard<std::mutex> lock(sessionMutex);
+    if (!sessionActive)
+        return;
+
+    // The threads of a session can only be changed since Android 14
+    manager->destroySession();
+    manager->createSession(threadIds, targetDurationNs);
 }
 
 void ThreadSafePerformanceHintSession::reportActualWorkDuration(int64_t actualDurationNs)
@@ -26,6 +38,7 @@ void ThreadSafePerformanceHintSession::updateTargetWorkDuration(int64_t targetDu
     if (!sessionActive)
         return;
 
+    this->targetDurationNs = targetDurationNs;
     manager->updateTargetWorkDuration(targetDurationNs);
 }
 

@@ -705,6 +705,7 @@
     <string name="kid_reset_controls">Reset controls for this game</string>
     <string name="kid_sharper_picture">Sharper picture (slower)</string>
     <string name="kid_show_speed">Show game speed</string>
+    <string name="kid_fast_cores">Use only the fast cores (test, applies on next start)</string>
     <string name="kid_close_lid">Close the DS</string>
     <string name="kid_open_lid">Open the DS</string>
     <string name="kid_start_over">Start the game over</string>

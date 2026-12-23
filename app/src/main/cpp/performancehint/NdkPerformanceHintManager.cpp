@@ -23,13 +23,12 @@ NdkPerformanceHintManager::NdkPerformanceHintManager()
     manager = fn_getManager();
 }
 
-void NdkPerformanceHintManager::createSession(pid_t threadId, int64_t targetDurationNs)
+void NdkPerformanceHintManager::createSession(const std::vector<int32_t>& threadIds, int64_t targetDurationNs)
 {
     if (manager == nullptr)
         return;
 
-    int32_t tids[] = { static_cast<int32_t>(threadId) };
-    session = fn_createSession(manager, tids, 1, targetDurationNs);
+    session = fn_createSession(manager, threadIds.data(), threadIds.size(), targetDurationNs);
 }
 
 void NdkPerformanceHintManager::reportActualWorkDuration(int64_t actualDurationNs)

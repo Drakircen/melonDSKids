@@ -10,7 +10,7 @@ JniPerformanceHintManager::JniPerformanceHintManager(JniEnvHandler* jniEnvHandle
     closeMethod = nullptr;
 }
 
-void JniPerformanceHintManager::createSession(pid_t threadId, int64_t targetDurationNs)
+void JniPerformanceHintManager::createSession(const std::vector<int32_t>& threadIds, int64_t targetDurationNs)
 {
     JNIEnv* env = jniEnvHandler->getCurrentThreadEnv();
     if (env == nullptr)
@@ -67,9 +67,9 @@ void JniPerformanceHintManager::createSession(pid_t threadId, int64_t targetDura
         return;
     }
 
-    jintArray tidsArray = env->NewIntArray(1);
-    jint tid = static_cast<jint>(threadId);
-    env->SetIntArrayRegion(tidsArray, 0, 1, &tid);
+    jsize threadCount = static_cast<jsize>(threadIds.size());
+    jintArray tidsArray = env->NewIntArray(threadCount);
+    env->SetIntArrayRegion(tidsArray, 0, threadCount, threadIds.data());
 
     jclass managerClass = env->FindClass("android/os/PerformanceHintManager");
     jmethodID createSessionMethod = env->GetMethodID(managerClass, "createHintSession", "([IJ)Landroid/os/PerformanceHintManager$Session;");

@@ -28,6 +28,7 @@
 #include <unistd.h>
 #include "pcap/pcap.h"
 #include "Platform.h"
+#include "performancehint/EmulationThreads.h"
 #include "MelonDS.h"
 #include "MelonDSAudio.h"
 #include "ROMManager.h"
@@ -53,6 +54,7 @@ namespace Platform
     {
         pthread_t ID;
         std::function<void()> Func;
+        bool IsEmulationWorker;
 
     } AndroidThread;
 
@@ -61,7 +63,14 @@ namespace Platform
     void* ThreadEntry(void* data)
     {
         AndroidThread* thread = (AndroidThread*)data;
+        if (thread->IsEmulationWorker)
+            EmulationThreads::onWorkerStarted();
+
         thread->Func();
+
+        if (thread->IsEmulationWorker)
+            EmulationThreads::onWorkerStopped();
+
         return nullptr;
     }
 
@@ -324,6 +333,7 @@ namespace Platform
     {
         AndroidThread* data = new AndroidThread;
         data->Func = func;
+        data->IsEmulationWorker = EmulationThreads::isEmulationThread();
         pthread_create(&data->ID, nullptr, ThreadEntry, data);
         return (Thread*) data;
     }

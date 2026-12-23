@@ -83,6 +83,9 @@ object MelonEmulator {
 
     private external fun bootFirmwareInternal(): Int
 
+    /** Applies the next time the emulation starts. */
+    external fun setUseFastCoresOnly(enabled: Boolean)
+
 	external fun startEmulation()
 
     external fun presentFrame(deadlineNs: Long, frameRenderCallback: FrameRenderCallback)

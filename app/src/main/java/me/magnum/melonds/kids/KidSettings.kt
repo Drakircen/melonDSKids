@@ -47,6 +47,11 @@ class KidSettings @Inject constructor(@ApplicationContext context: Context, priv
         get() = appPreferences.getBoolean(KEY_ENABLED, true)
         set(value) = appPreferences.edit { putBoolean(KEY_ENABLED, value) }
 
+    /** Whether games only run on the fastest cores. This isn't always faster, because other parts of the system need them too. */
+    var useFastCoresOnly: Boolean
+        get() = preferences.getBoolean(KEY_FAST_CORES, false)
+        set(value) = preferences.edit { putBoolean(KEY_FAST_CORES, value) }
+
     /** Returns the controls of the game, or its preset if they have never been changed. */
     fun getProfile(rom: Rom): KidProfile {
         val storedProfile = preferences.getString(profileKey(rom), null) ?: return KidPresets.forTitle(rom.name)
@@ -87,6 +92,7 @@ class KidSettings @Inject constructor(@ApplicationContext context: Context, priv
     private companion object {
         // Also used in pref_general.xml
         const val KEY_ENABLED = "kid_mode"
+        const val KEY_FAST_CORES = "fast_cores"
         const val KEY_SHARPER_GAMES = "sharper_games"
         const val KEY_PROFILE_PREFIX = "profile_"
     }
