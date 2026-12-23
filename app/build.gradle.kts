@@ -29,14 +29,15 @@ android {
     compileSdk = AppConfig.compileSdkVersion
     ndkVersion = AppConfig.ndkVersion
     defaultConfig {
-        applicationId = "me.magnum.melonds"
+        // Home screen icons of games depend on this ID, so it must not change
+        applicationId = "me.magnum.melonds.kids"
         minSdk = AppConfig.minSdkVersion
         targetSdk = AppConfig.targetSdkVersion
         versionCode = AppConfig.versionCode
         versionName = AppConfig.versionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
-            abiFilters.addAll(listOf("arm64-v8a", "x86_64"))
+            abiFilters.add("arm64-v8a")
         }
         externalNativeBuild {
             cmake {
@@ -54,6 +55,14 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
+            externalNativeBuild {
+                cmake {
+                    // Android builds use RelWithDebInfo by default, which optimizes less
+                    arguments("-DCMAKE_BUILD_TYPE=Release")
+                    cFlags("-mtune=cortex-a75", "-flto=thin")
+                    cppFlags("-mtune=cortex-a75", "-flto=thin")
+                }
+            }
         }
         getByName("debug") {
             applicationIdSuffix = ".dev"
@@ -70,10 +79,6 @@ android {
             dimension = "version"
             isDefault = true
             versionNameSuffix = " GH"
-            ndk {
-                // Add 32 bit support only on GitHub releases
-                abiFilters.add("armeabi-v7a")
-            }
         }
 
         create("prod") {

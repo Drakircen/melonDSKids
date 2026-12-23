@@ -1,11 +1,8 @@
 name: melonDS Android Release
 
 on:
-  # Trigger action when a tag is pushed
-  push:
-    tags:
-      - '*'
-      - '!nightly-release'
+  # Publishes a public release, so it never starts by itself in this fork
+  workflow_dispatch:
 
 jobs:
   github-release:
